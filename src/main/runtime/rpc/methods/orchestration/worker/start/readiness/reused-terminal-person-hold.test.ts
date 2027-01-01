@@ -11,8 +11,8 @@ import {
 } from '../../../../../../orchestration/mailbox/terminal-pointer/orchestration-mailbox-notification-test-harness'
 import { bindPaneFirst } from '../../../../../../terminal/layout/bind-first-pane.test-fixture'
 import { readReusedTerminalPersonHold } from './reused-terminal-person-hold'
-import type { AgentStatusIpcPayload } from '../../../../../../../../shared/agent-status/contracts/agent-status-ipc-payload'
-import type { TuiAgent } from '../../../../../../../../shared/agent-launch/catalog/tui-agent'
+import type { AgentStatusIpcPayload } from '#shared/agent-status/contracts/agent-status-ipc-payload'
+import type { TuiAgent } from '#shared/agent-launch/catalog/tui-agent'
 import { deliverAndSettleWorkerStartReadiness } from './worker-start-readiness-settlement'
 import { createWorkerLaunchReceipt } from '../launch/worker-launch-preferences'
 import { OrcaRuntimeService } from '../../../../../../orca-runtime'
@@ -22,7 +22,7 @@ import { handOverWhenReady } from './placed-worker-readiness'
 import { awaitWorkerAgentInBackground } from './worker-start-background-readiness'
 import { cancelWorkerStartWait } from './worker-start-waits'
 import { createWorkerTerminalBinder } from '../placement/worker-placement-topology'
-import { WORKER_AUTO_CLOSE_GRACE_MS } from '../../../../../../../../shared/orchestration/workers/worker-auto-close'
+import { WORKER_AUTO_CLOSE_GRACE_MS } from '#shared/orchestration/workers/worker-auto-close'
 import { getWorkerTerminalAutoReleaseScheduler } from '../../../../../../orchestration/terminal-authority/release/worker-terminal-auto-release-scheduler'
 import { stopSingleWorker } from '../../stop/single-worker-stop'
 
@@ -368,6 +368,26 @@ it('never types into a question that only an aged hook row still reports', async
   await vi.advanceTimersByTimeAsync(10_000)
   expect(worker.handOver).toHaveBeenCalledTimes(1)
   expect(worker.write).toHaveBeenCalled()
+})
+
+/** Codex 0.180 in a 100x30 terminal, with a side chat beside the conversation. */
+const codexWithSideChat = (keyboardIn: 'conversation' | 'side chat') => {
+  const composer = (column: number, focused: boolean) =>
+    `\x1b[28;${column + 2}HGPT-6.1-Sol medium · ~/scratch\x1b[26;${column}H${focused ? '\x1b[1m›\x1b[22m ' : '›'}`
+  const main = composer(1, keyboardIn === 'conversation')
+  const side = composer(65, keyboardIn === 'side chat')
+  const rule = Array.from({ length: 30 }, (_, row) => `\x1b[${row + 1};64H│`).join('')
+  return `\x1b[?1049h\x1b[H\x1b[2J${rule}\x1b[1;66HSide chat ×                   +  ›${keyboardIn === 'side chat' ? main + side : side + main}`
+}
+
+it("never types a brief into Codex's side chat, and hands it over once the conversation has the keyboard", async () => {
+  const worker = await followUp(codexWithSideChat('side chat'), true, 'codex', 'done')
+  await vi.advanceTimersByTimeAsync(40 * 60_000)
+  expect(worker.state()).toBe('starting')
+  expect(worker.write).not.toHaveBeenCalled()
+  await worker.paint(codexWithSideChat('conversation'))
+  await vi.advanceTimersByTimeAsync(10_000)
+  expect(briefsTyped(worker)).toBe(1)
 })
 
 it('waits out a draft left longer than the mail hold, then types the brief once', async () => {
